@@ -124,6 +124,25 @@ await host.StartAsync();
 <sup><a href='https://github.com/JasperFx/marten/blob/master/src/StressTests/create_database_Tests.cs#L21-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_create_database' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+If the maintenance connection needs authentication that a static connection string cannot express — for example rotating access tokens with Azure Entra managed identities against an Azure Database for PostgreSQL flexible server — supply an `NpgsqlDataSource` instead of a connection string:
+
+```cs
+// dataSourceBuilder is an NpgsqlDataSourceBuilder configured with a
+// periodic password provider (or similar) that targets the maintenance
+// database, usually 'postgres'
+var maintenanceDataSource = dataSourceBuilder.Build();
+
+options.CreateDatabasesForTenants(c =>
+{
+    c.MaintenanceDatabase(maintenanceDataSource);
+    c.ForTenant()
+        .CheckAgainstPgDatabase()
+        .WithEncoding("UTF-8");
+});
+```
+
+The data source stays owned by the caller — Marten never disposes it — and it should point at the maintenance database (usually `postgres`), not at the application database. It can be built with the same credential as the store's own data source, but do not reuse the store's data source itself, since that one targets the application database.
+
 Databases are checked for existence upon store initialization. By default, connection attempts are made against the databases specified for tenants. If a connection attempt results in an invalid catalog error (3D000), database creation is triggered. `ITenantDatabaseCreationExpressions.CheckAgainstPgDatabase` can be used to alter this behavior to check for database existence from `pg_database`.
 
 Note that database creation requires the `CREATEDB` privilege. See PostgreSQL [CREATE DATABASE](https://www.postgresql.org/docs/current/static/sql-createdatabase.html) documentation for more.

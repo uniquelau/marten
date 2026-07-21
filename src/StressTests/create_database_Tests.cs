@@ -103,6 +103,55 @@ public class create_database_Tests : IDisposable
     }
 
     [Fact]
+    public async Task can_create_new_database_when_one_does_not_exist_using_maintenance_data_source()
+    {
+        TryDropDb(dbName);
+
+        // The data source is owned by the caller and stands in for one carrying
+        // credentials a static connection string cannot express, e.g. rotating
+        // Azure Entra managed identity access tokens
+        await using var maintenanceDataSource = NpgsqlDataSource.Create(ConnectionSource.ConnectionString);
+
+        var dbCreated = false;
+
+        using var store = DocumentStore.For(storeOptions =>
+        {
+            storeOptions.Connection(dbToCreateConnectionString);
+
+            storeOptions.CreateDatabasesForTenants(c =>
+            {
+                c.MaintenanceDatabase(maintenanceDataSource);
+
+                c.ForTenant()
+                    .CheckAgainstPgDatabase()
+                    .DropExisting()
+                    .WithOwner("postgres")
+                    .WithEncoding("UTF-8")
+                    .ConnectionLimit(-1)
+                    .OnDatabaseCreated(_ =>
+                    {
+                        dbCreated = true;
+                    });
+            });
+
+        });
+
+        // That should be done with Hosted Service, but let's test it also here
+        var databaseGenerator = new DatabaseGenerator();
+        await databaseGenerator.CreateDatabasesAsync(store.Tenancy, store.Options.CreateDatabases).ConfigureAwait(false);
+
+        await store.Advanced.Clean.CompletelyRemoveAllAsync();
+
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        await store.Storage.Database.AssertDatabaseMatchesConfigurationAsync();
+        Assert.True(dbCreated);
+
+        // The supplied data source stays owned by the caller and must remain usable
+        await using var connection = await maintenanceDataSource.OpenConnectionAsync();
+        connection.State.ShouldBe(System.Data.ConnectionState.Open);
+    }
+
+    [Fact]
     public async Task can_use_existing_database_without_calling_into_create()
     {
         var user1 = new User { FirstName = "User" };
